@@ -1,1 +1,161 @@
-<!DOCTYPE html><html lang="fr"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0"><title>RnF Live</title><script src="/socket.io/socket.io.js"></script><style>body{margin:0;background:#09090b;color:#fff;font-family:-apple-system,sans-serif;display:flex;flex-direction:column;height:100vh}.videos{flex:1;display:flex;flex-direction:column;gap:4px;background:#000;position:relative}video{width:100%;height:50%;object-fit:cover;background:#18181b}#status{position:absolute;top:15px;left:15px;background:rgba(0,0,0,0.75);padding:6px 12px;border-radius:20px;font-size:.85rem;color:#f59e0b;font-weight:bold}.controls{padding:12px;display:flex;gap:10px;background:#121215}button{flex:1;padding:14px;border:none;border-radius:12px;font-weight:800;font-size:1rem}#btnStart{background:#22c55e;color:#000}#btnNext{background:#f59e0b;color:#000}#btnRep{background:#ef4444;color:#fff;flex:.4}</style></head><body><div class="videos"><div id="status">Clique sur Démarrer (18+)</div><video id="rv" autoplay playsinline></video><video id="lv" autoplay muted playsinline></video></div><div class="controls"><button id="btnStart" onclick="start()">Démarrer</button><button id="btnNext" onclick="next()" disabled>Suivant ⏭</button><button id="btnRep" onclick="alert('Signalé');next()">⚠️</button></div><script>const socket=io();let ls,pc;const cfg={iceServers:[{urls:'stun:google.com'}]};async function start(){if(!confirm('Confirmes-tu avoir 18 ans ou plus ?'))return;ls=await navigator.mediaDevices.getUserMedia({video:true,audio:true});document.getElementById('lv').srcObject=ls;document.getElementById('btnStart').disabled=true;document.getElementById('btnNext').disabled=false;next();}function next(){if(pc){pc.close();pc=null;}document.getElementById('rv').srcObject=null;document.getElementById('status').innerText='Recherche...';socket.emit('next');socket.emit('find-partner');}socket.on('waiting',()=>document.getElementById('status').innerText='En attente d un artiste...');socket.on('matched',async({initiator})=>{document.getElementById('status').innerText='🔴 EN DIRECT';pc=new RTCPeerConnection(cfg);ls.getTracks().forEach(t=>pc.addTrack(t,ls));pc.ontrack=e=>document.getElementById('rv').srcObject=e.streams[0];pc.onicecandidate=e=>e.candidate&&socket.emit('signal',{candidate:e.candidate});if(initiator){const o=await pc.createOffer();await pc.setLocalDescription(o);socket.emit('signal',{offer:o});}});socket.on('signal',async d=>{if(d.offer){await pc.setRemoteDescription(d.offer);const a=await pc.createAnswer();await pc.setLocalDescription(a);socket.emit('signal',{answer:a});}else if(d.answer)await pc.setRemoteDescription(d.answer);else if(d.candidate)await pc.addIceCandidate(d.candidate);});socket.on('partner-left',()=>{document.getElementById('status').innerText='Partenaire parti...';if(pc)pc.close();});</script></body></html>
+
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1.0,maximum-scale=1.0,user-scalable=no">
+<title>RnF LIVE — Freestyle & Beat Roulette</title>
+<script src="/socket.io/socket.io.js"></script>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: #070709; color: #fff; font-family: -apple-system, BlinkMacSystemFont, sans-serif; height: 100dvh; display: flex; flex-direction: column; overflow: hidden; }
+  
+  /* Top bar */
+  .topbar { position: absolute; top: 0; left: 0; right: 0; z-index: 20; padding: 14px 16px; display: flex; justify-content: space-between; align-items: center; background: linear-gradient(to bottom, rgba(0,0,0,0.85), transparent); }
+  .brand { font-weight: 900; font-size: 1.1rem; letter-spacing: 1px; display: flex; align-items: center; gap: 6px; }
+  .brand span { background: #ff0033; padding: 2px 7px; border-radius: 6px; font-size: 0.75rem; }
+  #status { background: rgba(20,20,25,0.75); backdrop-filter: blur(10px); border: 1px solid rgba(255,255,255,0.12); padding: 6px 12px; border-radius: 20px; font-size: 0.8rem; color: #f59e0b; font-weight: 700; }
+
+  /* Videos */
+  .stage { flex: 1; position: relative; background: #0d0d12; display: flex; flex-direction: column; }
+  #rv { width: 100%; height: 100%; object-fit: cover; background: radial-gradient(circle, #1a1a24, #070709); }
+  #lv { position: absolute; bottom: 95px; right: 14px; width: 110px; height: 155px; object-fit: cover; border-radius: 16px; border: 2px solid rgba(255,255,255,0.25); box-shadow: 0 8px 25px rgba(0,0,0,0.6); z-index: 15; background: #18181f; transform: scaleX(-1); }
+
+  /* Timer & Chat */
+  #timer { position: absolute; top: 56px; left: 16px; z-index: 15; background: rgba(255,0,51,0.2); border: 1px solid #ff0033; color: #fff; padding: 4px 10px; border-radius: 10px; font-weight: 800; font-size: 0.85rem; display: none; }
+  .chat-box { position: absolute; bottom: 95px; left: 14px; right: 135px; z-index: 15; max-height: 140px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; pointer-events: none; }
+  .msg { background: rgba(0,0,0,0.6); backdrop-filter: blur(6px); padding: 6px 10px; border-radius: 12px; font-size: 0.85rem; width: fit-content; border: 1px solid rgba(255,255,255,0.08); }
+  .msg b { color: #f59e0b; }
+
+  /* Bottom Controls */
+  .dock { position: absolute; bottom: 0; left: 0; right: 0; z-index: 20; padding: 12px 14px 22px; background: linear-gradient(to top, rgba(0,0,0,0.95) 60%, transparent); display: flex; flex-direction: column; gap: 10px; }
+  .chat-input { display: flex; gap: 8px; }
+  input { flex: 1; background: rgba(255,255,255,0.1); border: 1px solid rgba(255,255,255,0.15); border-radius: 20px; padding: 10px 14px; color: #fff; font-size: 0.9rem; outline: none; }
+  .btns { display: flex; gap: 10px; }
+  button { border: none; border-radius: 14px; font-weight: 800; font-size: 0.95rem; padding: 14px; cursor: pointer; transition: transform 0.15s; }
+  button:active { transform: scale(0.95); }
+  #btnStart { flex: 2; background: linear-gradient(135deg, #22c55e, #16a34a); color: #000; }
+  #btnNext { flex: 2; background: linear-gradient(135deg, #f59e0b, #d97706); color: #000; display: none; }
+  #btnMute { flex: 0.7; background: rgba(255,255,255,0.12); color: #fff; }
+  #btnRep { flex: 0.7; background: rgba(239,68,68,0.2); color: #ef4444; border: 1px solid rgba(239,68,68,0.4); }
+</style>
+</head>
+<body>
+  <div class="topbar">
+    <div class="brand">RnF <span>LIVE</span></div>
+    <div id="status">Prêt à lancer</div>
+  </div>
+
+  <div class="stage">
+    <div id="timer">⏱ 60s</div>
+    <video id="rv" autoplay playsinline></video>
+    <video id="lv" autoplay muted playsinline></video>
+    <div class="chat-box" id="chat"></div>
+  </div>
+
+  <div class="dock">
+    <div class="chat-input" id="chatBar" style="display:none">
+      <input id="txt" placeholder="Envoie un message..." onkeydown="if(event.key==='Enter')send()">
+      <button onclick="send()" style="background:#fff;color:#000;padding:0 16px;border-radius:20px">➤</button>
+    </div>
+    <div class="btns">
+      <button id="btnStart" onclick="start()">▶ Démarrer (18+)</button>
+      <button id="btnNext" onclick="next()">Suivant ⏭</button>
+      <button id="btnMute" onclick="toggleMute()" style="display:none">🎙️</button>
+      <button id="btnRep" onclick="alert('Signalé et bloqué.');next()" style="display:none">⚠️</button>
+    </div>
+  </div>
+
+<script>
+const socket = io();
+let ls, pc, muted = false, tInt;
+const cfg = { iceServers: [{ urls: 'stun:google.com' }] };
+
+async function start() {
+  if (!confirm('Confirmes-tu avoir 18 ans ou plus et respecter la communauté ?')) return;
+  ls = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+  document.getElementById('lv').srcObject = ls;
+  document.getElementById('btnStart').style.display = 'none';
+  document.getElementById('btnNext').style.display = 'block';
+  document.getElementById('btnMute').style.display = 'block';
+  document.getElementById('btnRep').style.display = 'block';
+  document.getElementById('chatBar').style.display = 'flex';
+  next();
+}
+
+function toggleMute() {
+  muted = !muted;
+  ls.getAudioTracks()[0].enabled = !muted;
+  document.getElementById('btnMute').innerText = muted ? '🔇' : '🎙️';
+}
+
+function addMsg(who, text) {
+  const c = document.getElementById('chat');
+  c.innerHTML += `<div class="msg"><b>${who}:</b> ${text}</div>`;
+  c.scrollTop = c.scrollHeight;
+}
+
+function send() {
+  const i = document.getElementById('txt');
+  if (!i.value.trim()) return;
+  addMsg('Toi', i.value);
+  socket.emit('chat', i.value);
+  i.value = '';
+}
+
+function startTimer() {
+  clearInterval(tInt);
+  let s = 60;
+  const el = document.getElementById('timer');
+  el.style.display = 'block';
+  el.innerText = '⏱ ' + s + 's';
+  tInt = setInterval(() => {
+    s--;
+    el.innerText = s > 0 ? '⏱ ' + s + 's' : '🔥 Temps écoulé !';
+    if (s <= 0) clearInterval(tInt);
+  }, 1000);
+}
+
+function next() {
+  clearInterval(tInt);
+  document.getElementById('timer').style.display = 'none';
+  document.getElementById('chat').innerHTML = '';
+  if (pc) { pc.close(); pc = null; }
+  document.getElementById('rv').srcObject = null;
+  document.getElementById('status').innerText = '🔍 Recherche d\'un artiste...';
+  socket.emit('next');
+  socket.emit('find-partner');
+}
+
+socket.on('waiting', () => document.getElementById('status').innerText = '⏳ En attente...');
+socket.on('chat', msg => addMsg('Artiste', msg));
+socket.on('matched', async ({ initiator }) => {
+  document.getElementById('status').innerText = '🔴 EN DIRECT';
+  startTimer();
+  pc = new RTCPeerConnection(cfg);
+  ls.getTracks().forEach(t => pc.addTrack(t, ls));
+  pc.ontrack = e => document.getElementById('rv').srcObject = e.streams[0];
+  pc.onicecandidate = e => e.candidate && socket.emit('signal', { candidate: e.candidate });
+  if (initiator) {
+    const o = await pc.createOffer();
+    await pc.setLocalDescription(o);
+    socket.emit('signal', { offer: o });
+  }
+});
+socket.on('signal', async d => {
+  if (d.offer) {
+    await pc.setRemoteDescription(d.offer);
+    const a = await pc.createAnswer();
+    await pc.setLocalDescription(a);
+    socket.emit('signal', { answer: a });
+  } else if (d.answer) await pc.setRemoteDescription(d.answer);
+  else if (d.candidate) await pc.addIceCandidate(d.candidate);
+});
+socket.on('partner-left', () => {
+  clearInterval(tInt);
+  document.getElementById('status').innerText = '👋 Artiste déconnecté';
+  if (pc) pc.close();
+});
+</script>
+</body>
+</html>
